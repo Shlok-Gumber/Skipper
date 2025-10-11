@@ -19,11 +19,8 @@ public class SpotifyNotificationListener extends NotificationListenerService {
     private AudioManager audioManager;
     private int previousVolume = -1;
     private boolean voipActive = false;
-
-    private String lastTrackIdentifier = "";
-    private long lastNotificationTime = 0;
-    private static final long DEBOUNCE_DELAY_MS = 500;
-    private boolean lastVoipState = false;
+    private String previousSong = null;
+    private String lastHandledSong = null;
 
     @Override
     public void onCreate() {
@@ -64,29 +61,30 @@ public class SpotifyNotificationListener extends NotificationListenerService {
 
         if (title == null || artist == null) return;
 
-        String trackIdentifier = title.trim() + " - " + artist.trim();
+        String currentSong = title + " - " + artist;
 
-        boolean isTargetArtist = artist.toLowerCase().contains("eminem");
+        // Ignore repeated detection of the same song
+        if (currentSong.equals(lastHandledSong)) return;
 
-        long now = System.currentTimeMillis();
-        if (now - lastNotificationTime < DEBOUNCE_DELAY_MS) return;
+        // Ignore old song notifications
+        if (currentSong.equals(previousSong)) return;
 
-        lastNotificationTime = now;
+        // This is a true new song → handle it
+        boolean isAdvertisement = artist.toLowerCase().contains("advertisement");
 
-        // Only process if VOIP state should change
-        if (isTargetArtist != lastVoipState || !trackIdentifier.equals(lastTrackIdentifier)) {
-            lastTrackIdentifier = trackIdentifier;
-            lastVoipState = isTargetArtist;
+        Log.i(TAG, "🎵 Detected: " + currentSong + (isAdvertisement ? " (AD)" : ""));
 
-            Log.i(TAG, "🎵 Detected: " + title + " - " + artist + (isTargetArtist ? " (TARGET)" : ""));
-
-            if (isTargetArtist) {
-                handleMuteAndVoipStart();
-            } else {
-                handleUnmuteAndVoipStop();
-            }
+        if (isAdvertisement) {
+            handleMuteAndVoipStart();
+        } else {
+            handleUnmuteAndVoipStop();
         }
+
+        // Update previous songs after handling
+        previousSong = lastHandledSong;
+        lastHandledSong = currentSong;
     }
+
 
     @Override
     public void onNotificationRemoved(StatusBarNotification sbn) {
