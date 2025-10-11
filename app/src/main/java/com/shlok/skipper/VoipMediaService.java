@@ -58,8 +58,6 @@ public class VoipMediaService extends Service {
         previousMusicVolume = intent != null ? intent.getIntExtra("PREVIOUS_VOLUME", -1) : -1;
 
         muteMusicStream();
-        syncVoipVolume();
-
         setupAndPlayAudio();
         return START_STICKY;
     }
@@ -72,18 +70,6 @@ public class VoipMediaService extends Service {
             } catch (Exception e) {
                 Log.e(TAG, "Error muting music stream: " + e.getMessage());
             }
-        }
-    }
-
-    private void syncVoipVolume() {
-        if (audioManager != null && previousMusicVolume >= 0) {
-            int maxMusic = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
-            int maxVoip = audioManager.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL);
-
-            int mappedVoip = (int) ((previousMusicVolume / (float) maxMusic) * maxVoip);
-            audioManager.setStreamVolume(AudioManager.STREAM_VOICE_CALL, mappedVoip, 0);
-
-            Log.i(TAG, "Synced VOIP volume to passed music volume: " + mappedVoip);
         }
     }
 
@@ -155,28 +141,61 @@ public class VoipMediaService extends Service {
     }
 
     private class VolumeButtonReceiver extends BroadcastReceiver {
+        private int lastMusicVolume = -1; // tracks previous STREAM_MUSIC volume change
+        private int currentVoipVolume = -1; // current VOIP volume applied
+
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (!"android.media.VOLUME_CHANGED_ACTION".equals(intent.getAction())) return;
+            if (!"android.media.VOLUME_CHANGED_ACTION".equals(intent.getAction()))
+                return;
+            if (audioManager == null)
+                return;
 
-            if (audioManager == null) return;
+            int streamType = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_TYPE", -1);
+            if (streamType != AudioManager.STREAM_MUSIC)
+                return;
 
-            // Always re-mute music
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0);
+            int newMusicVolume = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", 0);
+            int maxMusic = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+            int maxVoip = audioManager.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL);
 
-            int voipMax = audioManager.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL);
-            int voipVol = audioManager.getStreamVolume(AudioManager.STREAM_VOICE_CALL);
-
-            int newVoipVolume = voipVol;
-            if (intent.hasExtra("android.media.EXTRA_VOLUME_STREAM_VALUE")) {
-                int requestedVolume = intent.getIntExtra("android.media.EXTRA_VOLUME_STREAM_VALUE", voipVol);
-
-                // Adjust VOIP volume only if changed
-                if (requestedVolume != voipVol) {
-                    newVoipVolume = Math.max(0, Math.min(voipMax, requestedVolume));
-                    audioManager.setStreamVolume(AudioManager.STREAM_VOICE_CALL, newVoipVolume, 0);
-                    Log.i(TAG, "🔊 VOIP volume changed: " + newVoipVolume + "/" + voipMax);
+            // Initialize starting VOIP volume using previousMusicVolume (from before muting)
+            if (currentVoipVolume == -1) {
+                if (previousMusicVolume >= 0) {
+                    currentVoipVolume = (int) ((previousMusicVolume / (float) maxMusic) * maxVoip);
+                    audioManager.setStreamVolume(AudioManager.STREAM_VOICE_CALL, currentVoipVolume, 0);
+                    Log.i(TAG, "📶 Initialized VOIP volume from previous music volume: "
+                            + currentVoipVolume + "/" + maxVoip);
+                } else {
+                    currentVoipVolume = 0;
                 }
+            }
+
+            // First-time setup for detecting differences
+            if (lastMusicVolume == -1) {
+                lastMusicVolume = newMusicVolume;
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0);
+                return;
+            }
+
+            // Calculate the change (difference) between last and new music volume
+            int diff = newMusicVolume - lastMusicVolume;
+            if (diff != 0) {
+                // Adjust VOIP volume by that difference
+                currentVoipVolume += diff;
+
+                // Clamp within valid VOIP volume range
+                currentVoipVolume = Math.max(0, Math.min(currentVoipVolume, maxVoip));
+
+                // Apply to VOIP stream
+                audioManager.setStreamVolume(AudioManager.STREAM_VOICE_CALL, currentVoipVolume, 0);
+                Log.i(TAG, "🎧 VOIP volume adjusted: " + currentVoipVolume + "/" + maxVoip + " (diff=" + diff + ")");
+
+                // Always mute STREAM_MUSIC to keep it silent
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0);
+
+                // Update last known music volume
+                lastMusicVolume = newMusicVolume;
             }
         }
     }
