@@ -2,12 +2,14 @@ package com.shlok.skipper;
 
 import android.Manifest;
 import android.app.AppOpsManager;
+import android.app.DownloadManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Base64;
@@ -23,11 +25,15 @@ import androidx.core.content.ContextCompat;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 
 import okhttp3.Call;
 import okhttp3.Callback;
 import okhttp3.FormBody;
+import okhttp3.MediaType;
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.RequestBody;
@@ -165,7 +171,9 @@ public class MainActivity extends AppCompatActivity {
                 if (response.isSuccessful()) {
                     try {
                         JSONObject jsonObject = new JSONObject(result);
-                        if (jsonObject.has("tracks") && jsonObject.getJSONObject("tracks").getJSONArray("items").length() > 0) {
+                        if (jsonObject.has("tracks") &&
+                                jsonObject.getJSONObject("tracks").getJSONArray("items").length() > 0) {
+
                             String link = jsonObject
                                     .getJSONObject("tracks")
                                     .getJSONArray("items")
@@ -173,7 +181,18 @@ public class MainActivity extends AppCompatActivity {
                                     .getJSONObject("external_urls")
                                     .getString("spotify");
 
+                            String title = jsonObject
+                                    .getJSONObject("tracks")
+                                    .getJSONArray("items")
+                                    .getJSONObject(0)
+                                    .getString("name");
+
+
                             Log.d("SpotifyLink", "Song found: " + link);
+
+                            // Now call the Spotify Downloader API
+                            callSpotifyDownloader(link, title);
+
                         } else {
                             Log.d("SpotifyLink", "No song found for query: " + songName);
                         }
@@ -186,4 +205,113 @@ public class MainActivity extends AppCompatActivity {
             }
         });
     }
+
+    private void callSpotifyDownloader(String songLink, String title) {
+        OkHttpClient downloaderClient = new OkHttpClient();
+
+        String encodedUrl = Uri.encode(songLink);
+
+        Request request = new Request.Builder()
+                .url("https://spotify-downloader12.p.rapidapi.com/convert?urls=" + encodedUrl)
+                .post(RequestBody.create(null, new byte[0]))
+                .addHeader("x-rapidapi-key", "374c9baa62msh97c20b999ba2b6ep103f23jsn7bb9fa7dda74")
+                .addHeader("x-rapidapi-host", "spotify-downloader12.p.rapidapi.com")
+                .addHeader("Content-Type", "application/json")
+                .build();
+
+        downloaderClient.newCall(request).enqueue(new Callback() {
+            @Override
+            public void onFailure(Call call, IOException e) {
+                Log.e("SpotifyDownloader", "Error: " + e.getMessage());
+            }
+
+            @Override
+            public void onResponse(Call call, Response response) throws IOException {
+                String res = response.body().string();
+                if (response.isSuccessful()) {
+                    try {
+                        JSONObject json = new JSONObject(res);
+                        if (!json.getBoolean("error")) {
+                            String downloadUrl = json.getString("url");
+
+                            String songTitle = title;
+
+                            downloadFileInternal(downloadUrl, songTitle + ".mp3");
+                        } else {
+                            Log.e("SpotifyDownloader", "API returned error: " + res);
+                        }
+                    } catch (Exception e) {
+                        Log.e("SpotifyDownloader", "Parse error: " + e.getMessage() + " | Response: " + res);
+                    }
+                } else {
+                    Log.e("SpotifyDownloader", "Request failed: " + response.code() + " | Body: " + res);
+                }
+            }
+        });
+    }
+
+    private String extractSongTitle(String songLink) {
+        try {
+            Uri uri = Uri.parse(songLink);
+            String lastSegment = uri.getLastPathSegment();
+            if (lastSegment != null && !lastSegment.isEmpty()) {
+                return lastSegment;
+            }
+        } catch (Exception ignored) {}
+        return "song";
+    }
+
+    private void downloadFileInternal(String fileUrl, String fileName) {
+        OkHttpClient client = new OkHttpClient();
+
+        Request request = new Request.Builder()
+                .url(fileUrl)
+                .build();
+
+        client.newCall(request).enqueue(new Callback() {
+            @Override
+            public void onFailure(Call call, IOException e) {
+                Log.e("SpotifyDownloader", "Download failed: " + e.getMessage());
+            }
+
+            @Override
+            public void onResponse(Call call, Response response) throws IOException {
+                if (!response.isSuccessful()) {
+                    Log.e("SpotifyDownloader", "Download failed: " + response.code());
+                    return;
+                }
+
+                File songsDir = new File(getFilesDir(), "songs");
+                if (!songsDir.exists()) {
+                    songsDir.mkdirs();
+                }
+
+                // Create file
+                File songFile = new File(songsDir, fileName);
+
+
+                try (InputStream in = response.body().byteStream();
+                     FileOutputStream out = new FileOutputStream(songFile)) {
+                    byte[] buffer = new byte[8192];
+                    int bytesRead;
+                    while ((bytesRead = in.read(buffer)) != -1) {
+                        out.write(buffer, 0, bytesRead);
+                    }
+                    out.flush();
+
+                    runOnUiThread(() ->
+                            Toast.makeText(MainActivity.this,
+                                    "Saved: " + songFile.getAbsolutePath(),
+                                    Toast.LENGTH_LONG).show()
+                    );
+
+                    Log.d("SpotifyDownloader", "Downloaded to " + songFile.getAbsolutePath());
+                } catch (Exception e) {
+                    Log.e("SpotifyDownloader", "File write error: " + e.getMessage());
+                }
+            }
+        });
+    }
+
 }
+
