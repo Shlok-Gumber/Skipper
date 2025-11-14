@@ -163,16 +163,26 @@ public class VoipMediaService extends Service {
             player.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
             afd.close();
 
-            player.setLooping(true);
-
             player.setOnPreparedListener(MediaPlayer::start);
 
             player.setOnCompletionListener(mp -> {
-                Log.i(TAG, "🎵 VOIP audio finished — restoring volume & resuming Spotify");
+                Log.i(TAG, "🎵 VOIP audio finished");
 
-                restoreVolume();   //⭐⭐ restore volume when voip ends
+                // 🔁 If ad still going, restart VOIP audio
+                if (SpotifyNotificationListener.isAdPlaying) {
+                    Log.i(TAG, "🔁 AD STILL PLAYING — restarting VOIP");
+                    mp.seekTo(0);
+                    mp.start();
+                    return; // DO NOT stop service
+                }
+
+                // 🎵 Real song started → stop VOIP normally
+                Log.i(TAG, "🎵 REAL SONG – stopping VOIP");
+
+                restoreVolume();
                 releaseAudioFocus();
                 resumeSpotify();
+                stopSelf();
             });
 
             player.prepareAsync();

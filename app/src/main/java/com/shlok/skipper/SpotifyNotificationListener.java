@@ -16,6 +16,7 @@ public class SpotifyNotificationListener extends NotificationListenerService {
 
     private static final String TAG = "SpotifyLogger";
 
+    public static boolean isAdPlaying = false;
     private AudioManager audioManager;
     private int previousVolume = -1;
     private boolean voipActive = false;
@@ -113,6 +114,7 @@ public class SpotifyNotificationListener extends NotificationListenerService {
 
             voipActive = true;
             adPhase = true;
+            isAdPlaying = true;
             Log.i(TAG, "🔇 AD PHASE: Spotify muted, VOIP started (no focus request yet)");
         } catch (Exception e) {
             Log.e(TAG, "❌ Error during ad handling: " + e.getMessage());
@@ -136,6 +138,7 @@ public class SpotifyNotificationListener extends NotificationListenerService {
             }
 
             adPhase = false; // Exit ad phase, enter post-ad phase
+            isAdPlaying = false;
             Log.i(TAG, "🎯 POST-AD PHASE: Real song detected - audio focus requested to pause Spotify");
             Log.i(TAG, "⏳ VOIP will continue until audio completes, then release focus");
 
