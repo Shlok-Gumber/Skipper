@@ -55,6 +55,18 @@ public class MainActivity extends AppCompatActivity {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            if (!Settings.canDrawOverlays(this)) {
+                Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION);
+                intent.setData(Uri.parse("package:" + getPackageName()));
+                startActivity(intent);
+            } else {
+                startService(new Intent(this, OverlayService.class));
+            }
+        } else {
+            startService(new Intent(this, OverlayService.class));
+        }
+
         buttonEnable = findViewById(R.id.buttonEnable); // ✅ ensure it's initialized
 
         requestBatteryExemption();

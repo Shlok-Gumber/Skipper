@@ -48,6 +48,8 @@ public class PersistentSpotifyService extends Service {
             Log.e(TAG, "❌ Failed to start foreground: " + e.getMessage());
         }
 
+        startService(new Intent(this, OverlayService.class));
+
         handler.post(checkRunnable);
         return START_STICKY;
     }
