@@ -17,6 +17,8 @@ import android.view.KeyEvent;
 
 import androidx.core.app.NotificationCompat;
 
+import java.io.File;
+
 public class VoipMediaService extends Service {
 
     private static final String TAG = "VoipMediaService";
@@ -30,7 +32,11 @@ public class VoipMediaService extends Service {
     private AudioFocusRequest audioFocusRequest;
     private boolean hasFocus = false;
 
-    private int previousVolume = -1;   //⭐⭐ holds the original volume
+    private int previousVolume = -1;
+
+    private File[] playlist = null;
+    private static int currentSongIndex = 0;
+
 
     @Override
     public void onCreate() {
@@ -147,6 +153,22 @@ public class VoipMediaService extends Service {
 
     private void setupAndPlayAudio() {
         try {
+            // First load playlist if not loaded yet
+            if (playlist == null) {
+                loadPlaylist();
+            }
+
+            if (playlist.length == 0) {
+                Log.e(TAG, "❌ No songs available. Cannot play VOIP music.");
+                stopSelf();
+                return;
+            }
+
+            if(currentSongIndex >= playlist.length) currentSongIndex = 0;
+
+            File songToPlay = playlist[currentSongIndex];
+            Log.i(TAG, "🎵 Playing song: " + songToPlay.getName());
+
             if (player != null) {
                 player.stop();
                 player.release();
@@ -158,26 +180,29 @@ public class VoipMediaService extends Service {
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build());
 
-            AssetFileDescriptor afd = getResources().openRawResourceFd(R.raw.sample_audio);
-
-            player.setDataSource(afd.getFileDescriptor(), afd.getStartOffset(), afd.getLength());
-            afd.close();
+            player.setDataSource(songToPlay.getAbsolutePath());
 
             player.setOnPreparedListener(MediaPlayer::start);
 
             player.setOnCompletionListener(mp -> {
-                Log.i(TAG, "🎵 VOIP audio finished");
 
-                // 🔁 If ad still going, restart VOIP audio
+                Log.i(TAG, "🎵 Finished: " + songToPlay.getName());
+
                 if (SpotifyNotificationListener.isAdPlaying) {
-                    Log.i(TAG, "🔁 AD STILL PLAYING — restarting VOIP");
-                    mp.seekTo(0);
-                    mp.start();
-                    return; // DO NOT stop service
+
+                    currentSongIndex = (currentSongIndex + 1) % playlist.length;
+
+                    Log.i(TAG, "🔁 Ad STILL playing → moving to NEXT song (#" +
+                            currentSongIndex + ")");
+
+                    setupAndPlayAudio();
+                    return;
                 }
 
-                // 🎵 Real song started → stop VOIP normally
-                Log.i(TAG, "🎵 REAL SONG – stopping VOIP");
+                // Song did not finish → keep same index
+                currentSongIndex = (currentSongIndex + 1) % playlist.length;
+                Log.i(TAG, "🎵 Ad ended mid-song → KEEPING index: " +
+                        currentSongIndex);
 
                 restoreVolume();
                 releaseAudioFocus();
@@ -188,11 +213,13 @@ public class VoipMediaService extends Service {
             player.prepareAsync();
 
         } catch (Exception e) {
+            Log.e(TAG, "❌ Error in setupAndPlayAudio: " + e.getMessage());
             restoreVolume();
             releaseAudioFocus();
             stopSelf();
         }
     }
+
 
     private void startForegroundWithNotification() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -247,4 +274,40 @@ public class VoipMediaService extends Service {
     public IBinder onBind(Intent intent) {
         return null;
     }
+
+    private void loadPlaylist() {
+        try {
+            File songsFolder = new File(getFilesDir(), "songs");
+            if (!songsFolder.exists()) {
+                songsFolder.mkdirs();
+            }
+
+            File[] files = songsFolder.listFiles((dir, name) ->
+                    name.toLowerCase().endsWith(".mp3")
+            );
+
+            if (files == null || files.length == 0) {
+                Log.e(TAG, "❌ No mp3 files found inside /files/songs/");
+                playlist = new File[0];
+                return;
+            }
+
+            // ⭐ Read ranks from SharedPreferences
+            android.content.SharedPreferences prefs =
+                    getSharedPreferences("song_ranks", MODE_PRIVATE);
+
+            // ⭐ Sort files by rank ascending
+            java.util.Arrays.sort(files, (f1, f2) -> {
+                int r1 = prefs.getInt(f1.getName(), Integer.MAX_VALUE);
+                int r2 = prefs.getInt(f2.getName(), Integer.MAX_VALUE);
+                return Integer.compare(r1, r2);
+            });
+
+            playlist = files;
+        } catch (Exception e) {
+            Log.e(TAG, "❌ Failed to load playlist: " + e.getMessage());
+            playlist = new File[0];
+        }
+    }
+
 }

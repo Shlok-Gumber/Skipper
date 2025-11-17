@@ -5,6 +5,7 @@ import android.app.AppOpsManager;
 import android.app.DownloadManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
@@ -21,6 +22,8 @@ import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
 
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -29,6 +32,11 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
 
 import okhttp3.Call;
 import okhttp3.Callback;
@@ -82,8 +90,35 @@ public class MainActivity extends AppCompatActivity {
         EditText editTextSong = findViewById(R.id.editTextSong);
         Button buttonSearch = findViewById(R.id.buttonSearch);
 
-        // Fetch token once when app starts
         fetchAccessToken();
+
+        RecyclerView recycler = findViewById(R.id.recyclerSongs);
+        recycler.setLayoutManager(new LinearLayoutManager(this));
+
+        List<String> allSongs = loadSongs();
+
+        SharedPreferences prefs = getSharedPreferences("song_ranks", MODE_PRIVATE);
+        Map<String, Integer> rankMap = new HashMap<>();
+
+        for (String key : prefs.getAll().keySet()) {
+            rankMap.put(key, prefs.getInt(key, 0));
+        }
+
+// Sort songs so selected ones come first (rank order)
+        Collections.sort(allSongs, (a, b) -> {
+            boolean aSel = rankMap.containsKey(a);
+            boolean bSel = rankMap.containsKey(b);
+
+            if (aSel && bSel)
+                return Integer.compare(rankMap.get(a), rankMap.get(b));
+            if (aSel) return -1;
+            if (bSel) return 1;
+            return a.compareTo(b);
+        });
+
+        SongAdapter adapter = new SongAdapter(this, allSongs, rankMap);
+        recycler.setAdapter(adapter);
+
 
         buttonSearch.setOnClickListener(v -> {
             String query = editTextSong.getText().toString().trim();
@@ -202,7 +237,6 @@ public class MainActivity extends AppCompatActivity {
 
                             Log.d("SpotifyLink", "Song found: " + link);
 
-                            // Now call the Spotify Downloader API
                             callSpotifyDownloader(link, title);
 
                         } else {
@@ -262,17 +296,6 @@ public class MainActivity extends AppCompatActivity {
         });
     }
 
-    private String extractSongTitle(String songLink) {
-        try {
-            Uri uri = Uri.parse(songLink);
-            String lastSegment = uri.getLastPathSegment();
-            if (lastSegment != null && !lastSegment.isEmpty()) {
-                return lastSegment;
-            }
-        } catch (Exception ignored) {}
-        return "song";
-    }
-
     private void downloadFileInternal(String fileUrl, String fileName) {
         OkHttpClient client = new OkHttpClient();
 
@@ -298,9 +321,7 @@ public class MainActivity extends AppCompatActivity {
                     songsDir.mkdirs();
                 }
 
-                // Create file
                 File songFile = new File(songsDir, fileName);
-
 
                 try (InputStream in = response.body().byteStream();
                      FileOutputStream out = new FileOutputStream(songFile)) {
@@ -323,6 +344,38 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
         });
+    }
+
+    private List<String> loadSongs() {
+        List<String> songs = new ArrayList<>();
+
+        try {
+            File songsFolder = new File(getFilesDir(), "songs");
+
+            if (!songsFolder.exists()) {
+                songsFolder.mkdirs();
+            }
+
+            File[] playlist = songsFolder.listFiles((dir, name) ->
+                    name.toLowerCase().endsWith(".mp3")
+            );
+
+            if (playlist == null || playlist.length == 0) {
+                Log.e("MainActivity", "❌ No mp3 files found inside /files/songs/");
+                return songs; // return empty list (NOT NULL)
+            }
+
+            for (File f : playlist) {
+                songs.add(f.getName());  // ✅ safe now
+            }
+
+            Log.i("MainActivity", "🎵 Loaded " + songs.size() + " songs");
+
+        } catch (Exception e) {
+            Log.e("MainActivity", "❌ Playlist load error: " + e.getMessage());
+        }
+
+        return songs;
     }
 
 }
