@@ -71,7 +71,7 @@ public class SpotifyNotificationListener extends NotificationListenerService {
         if (currentSong.equals(previousSong)) return;
 
         // This is a true new song → handle it
-        boolean isAdvertisement = artist.toLowerCase().contains("advertisement");
+        boolean isAdvertisement = artist.toLowerCase().contains("advertisment");
 
         Log.i(TAG, "🎵 Detected: " + currentSong + (isAdvertisement ? " (AD)" : ""));
 

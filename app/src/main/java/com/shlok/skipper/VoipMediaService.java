@@ -32,7 +32,9 @@ public class VoipMediaService extends Service {
     private AudioFocusRequest audioFocusRequest;
     private boolean hasFocus = false;
 
-    private int previousVolume = -1;
+    private int previousMusicVolume = -1;      // ⭐ Always save MUSIC volume
+    private int previousVoiceVolume = -1;      // ⭐ Save VOICE_CALL volume for Bluetooth
+    private boolean isBluetoothConnected = false; // ⭐ Track Bluetooth state
 
     private File[] playlist = null;
     private static int currentSongIndex = 0;
@@ -46,19 +48,20 @@ public class VoipMediaService extends Service {
         startForegroundWithNotification();
 
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
+
         if (audioManager != null) {
-            audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
-            audioManager.setSpeakerphoneOn(true);
-            Log.i(TAG, "AudioManager set to VOIP mode");
+            isBluetoothConnected = isBluetoothDeviceConnected(); // ⭐ Check on startup
+            routeAudioForVoip();
         }
     }
+
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
 
         if (intent != null && intent.hasExtra("PREVIOUS_VOLUME")) {
-            previousVolume = intent.getIntExtra("PREVIOUS_VOLUME", -1);
-            Log.i(TAG, "🔊 Received previous volume = " + previousVolume);
+            previousMusicVolume = intent.getIntExtra("PREVIOUS_VOLUME", -1);
+            Log.i(TAG, "🔊 Received previous MUSIC volume = " + previousMusicVolume);
         }
 
         if (intent != null) {
@@ -83,7 +86,7 @@ public class VoipMediaService extends Service {
             }
         }
 
-        muteMusicStream();
+        muteAudioStream(); // ⭐ Updated method name
         setupAndPlayAudio();
 
         return START_STICKY;
@@ -133,27 +136,84 @@ public class VoipMediaService extends Service {
         } catch (Exception ignored) {}
     }
 
-    private void muteMusicStream() {
+    // ⭐⭐ MUTE BOTH STREAMS - Save both volumes
+    private void muteAudioStream() {
         try {
+            // Always save and mute MUSIC stream (Spotify uses this)
+            int musicVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
+            if (previousMusicVolume == -1) {
+                previousMusicVolume = musicVolume;
+            }
             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0);
-            Log.i(TAG, "Muted music stream");
-        } catch (Exception ignored) {}
+            Log.i(TAG, "🔇 Muted MUSIC stream - previous: " + previousMusicVolume);
+
+            // If Bluetooth, also mute VOICE_CALL stream
+            if (isBluetoothConnected) {
+                int voiceCallVolume = audioManager.getStreamVolume(AudioManager.STREAM_VOICE_CALL);
+                if (previousVoiceVolume == -1) {
+                    previousVoiceVolume = voiceCallVolume;
+                }
+                audioManager.setStreamVolume(AudioManager.STREAM_VOICE_CALL, 0, 0);
+                Log.i(TAG, "🔇 Muted VOICE_CALL stream (Bluetooth) - previous: " + previousVoiceVolume);
+            }
+        } catch (Exception e) {
+            Log.e(TAG, "❌ Error muting stream: " + e.getMessage());
+        }
     }
 
-    // ⭐⭐ RESTORE ORIGINAL VOLUME
+    // ⭐⭐ RESTORE BOTH VOLUMES AND AUDIO ROUTING
     private void restoreVolume() {
         try {
-            if (previousVolume != -1) {
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, previousVolume, 0);
-                Log.i(TAG, "🔊 Restored volume to " + previousVolume);
-                previousVolume = -1;
+            // ⭐ FIRST: Stop Bluetooth SCO completely
+            audioManager.stopBluetoothSco();
+            audioManager.setBluetoothScoOn(false);
+            Log.i(TAG, "🔵 Stopped Bluetooth SCO");
+
+            // ⭐ SECOND: Reset everything to normal
+            audioManager.setSpeakerphoneOn(false);
+            audioManager.setMode(AudioManager.MODE_NORMAL);
+            Log.i(TAG, "🔄 Set audio mode to NORMAL, speakerphone OFF");
+
+            // ⭐ THIRD: Force re-check if Bluetooth A2DP is available
+            boolean hasBluetoothA2dp = audioManager.isBluetoothA2dpOn();
+            Log.i(TAG, "🔵 Bluetooth A2DP available: " + hasBluetoothA2dp);
+
+            // ⭐ FOURTH: Wait longer for audio routing to settle
+            try {
+                Thread.sleep(200);
+            } catch (InterruptedException ignored) {}
+
+            // ⭐ FIFTH: Restore MUSIC volume with SHOW_UI flag to force update
+            if (previousMusicVolume != -1) {
+                audioManager.setStreamVolume(
+                        AudioManager.STREAM_MUSIC,
+                        previousMusicVolume,
+                        AudioManager.FLAG_SHOW_UI
+                );
+                Log.i(TAG, "🔊 Restored MUSIC volume to " + previousMusicVolume + " with UI flag");
+                previousMusicVolume = -1;
             }
-        } catch (Exception ignored) {}
+
+            // Restore VOICE_CALL if needed
+            if (previousVoiceVolume != -1) {
+                audioManager.setStreamVolume(AudioManager.STREAM_VOICE_CALL, previousVoiceVolume, 0);
+                Log.i(TAG, "🔊 Restored VOICE_CALL volume to " + previousVoiceVolume);
+                previousVoiceVolume = -1;
+            }
+
+            // ⭐ SIXTH: Extra delay before resuming Spotify
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException ignored) {}
+
+        } catch (Exception e) {
+            Log.e(TAG, "❌ Error restoring volume: " + e.getMessage());
+        }
     }
 
     private void setupAndPlayAudio() {
         try {
-            // First load playlist if not loaded yet
+            routeAudioForVoip();
             if (playlist == null) {
                 loadPlaylist();
             }
@@ -309,5 +369,42 @@ public class VoipMediaService extends Service {
             playlist = new File[0];
         }
     }
+
+    private boolean isBluetoothDeviceConnected() {
+        if (audioManager == null) return false;
+
+        // ⭐ Check if any Bluetooth audio device is connected
+        // Don't check SCO here - that's only for voice calls
+        boolean a2dpConnected = audioManager.isBluetoothA2dpOn();
+
+        Log.i(TAG, "🔵 Bluetooth A2DP connected: " + a2dpConnected);
+
+        return a2dpConnected;
+    }
+
+    private void routeAudioForVoip() {
+        // ⭐ Re-check Bluetooth state each time we route
+        isBluetoothConnected = isBluetoothDeviceConnected();
+
+        if (isBluetoothConnected) {
+            Log.i(TAG, "🔵 Bluetooth device detected. Routing audio to Bluetooth.");
+
+            audioManager.setSpeakerphoneOn(false);
+
+            audioManager.startBluetoothSco();
+            audioManager.setBluetoothScoOn(true);
+
+            audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
+        } else {
+            Log.i(TAG, "📱 No Bluetooth device. Routing audio to speaker/voice.");
+
+            audioManager.setBluetoothScoOn(false);
+            audioManager.stopBluetoothSco();
+
+            audioManager.setSpeakerphoneOn(true);
+            audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
+        }
+    }
+
 
 }
