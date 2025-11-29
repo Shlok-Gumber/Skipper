@@ -20,7 +20,7 @@ public class SpotifyNotificationListener extends NotificationListenerService {
     private AudioManager audioManager;
     private int previousVolume = -1;
     private boolean voipActive = false;
-    private boolean adPhase = false; // Track if we're in ad phase or post-ad phase
+    private boolean adPhase = false;
     private String previousSong = null;
     private String lastHandledSong = null;
 
@@ -64,14 +64,12 @@ public class SpotifyNotificationListener extends NotificationListenerService {
 
         String currentSong = title + " - " + artist;
 
-        // Ignore repeated detection of the same song
         if (currentSong.equals(lastHandledSong)) return;
 
-        // Ignore old song notifications
         if (currentSong.equals(previousSong)) return;
 
         // This is a true new song → handle it
-        boolean isAdvertisement = artist.toLowerCase().contains("advertisment");
+        boolean isAdvertisement = artist.toLowerCase().contains("advertisement");
 
         Log.i(TAG, "🎵 Detected: " + currentSong + (isAdvertisement ? " (AD)" : ""));
 
@@ -81,7 +79,6 @@ public class SpotifyNotificationListener extends NotificationListenerService {
             handleRealSongAfterAd();
         }
 
-        // Update previous songs after handling
         previousSong = lastHandledSong;
         lastHandledSong = currentSong;
     }
@@ -94,14 +91,13 @@ public class SpotifyNotificationListener extends NotificationListenerService {
     }
 
     private void handleAdDetected() {
-        if (voipActive && adPhase) return; // Already in ad phase
+        if (voipActive && adPhase) return;
 
         try {
             if (previousVolume == -1) {
                 previousVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
             }
 
-            // Start VOIP service without audio focus (just mute and play)
             Intent intent = new Intent(this, VoipMediaService.class);
             intent.putExtra("PREVIOUS_VOLUME", previousVolume);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -122,10 +118,7 @@ public class SpotifyNotificationListener extends NotificationListenerService {
     }
 
     private void handleRealSongAfterAd() {
-        if (!voipActive || !adPhase) {
-            // No active VOIP or not in ad phase - nothing to do
-            return;
-        }
+        if (!voipActive || !adPhase) return;
 
         try {
             // Real song detected after ad - request audio focus to pause Spotify
@@ -137,7 +130,7 @@ public class SpotifyNotificationListener extends NotificationListenerService {
                 startService(focusIntent);
             }
 
-            adPhase = false; // Exit ad phase, enter post-ad phase
+            adPhase = false;
             isAdPlaying = false;
             Log.i(TAG, "🎯 POST-AD PHASE: Real song detected - audio focus requested to pause Spotify");
             Log.i(TAG, "⏳ VOIP will continue until audio completes, then release focus");

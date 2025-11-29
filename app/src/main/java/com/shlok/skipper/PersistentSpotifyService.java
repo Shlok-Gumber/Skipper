@@ -51,7 +51,7 @@ public class PersistentSpotifyService extends Service {
         startService(new Intent(this, OverlayService.class));
 
         handler.post(checkRunnable);
-        return START_STICKY;
+        return START_NOT_STICKY;
     }
 
     private final Runnable checkRunnable = new Runnable() {
@@ -108,7 +108,6 @@ public class PersistentSpotifyService extends Service {
         super.onDestroy();
         handler.removeCallbacks(checkRunnable);
         Log.w(TAG, "⚠️ PersistentSpotifyService destroyed — restarting...");
-        startService(new Intent(this, PersistentSpotifyService.class)); // auto-restart
     }
 
     @Override

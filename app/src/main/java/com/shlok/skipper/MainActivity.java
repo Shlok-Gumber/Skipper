@@ -378,5 +378,18 @@ public class MainActivity extends AppCompatActivity {
         return songs;
     }
 
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+
+        // Stop the service when app is closed
+        stopService(new Intent(this, PersistentSpotifyService.class));
+
+        // Also stop overlay if it's running
+        stopService(new Intent(this, OverlayService.class));
+
+        Log.i("MainActivity", "🛑 Services stopped");
+    }
+
 }
 

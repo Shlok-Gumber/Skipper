@@ -5,6 +5,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.res.AssetFileDescriptor;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
@@ -18,6 +19,10 @@ import android.view.KeyEvent;
 import androidx.core.app.NotificationCompat;
 
 import java.io.File;
+import java.util.AbstractMap;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
 
 public class VoipMediaService extends Service {
 
@@ -342,28 +347,50 @@ public class VoipMediaService extends Service {
                 songsFolder.mkdirs();
             }
 
-            File[] files = songsFolder.listFiles((dir, name) ->
-                    name.toLowerCase().endsWith(".mp3")
-            );
+            // ⭐ Read ranks from SharedPreferences
+            SharedPreferences prefs = getSharedPreferences("song_ranks", MODE_PRIVATE);
+            Map<String, ?> allRanks = prefs.getAll();
 
-            if (files == null || files.length == 0) {
-                Log.e(TAG, "❌ No mp3 files found inside /files/songs/");
+            if (allRanks.isEmpty()) {
+                Log.i(TAG, "ℹ️ No ranked songs found");
                 playlist = new File[0];
                 return;
             }
 
-            // ⭐ Read ranks from SharedPreferences
-            android.content.SharedPreferences prefs =
-                    getSharedPreferences("song_ranks", MODE_PRIVATE);
+            // ⭐ Create list of ranked song files that actually exist
+            List<Map.Entry<File, Integer>> rankedFiles = new ArrayList<>();
 
-            // ⭐ Sort files by rank ascending
-            java.util.Arrays.sort(files, (f1, f2) -> {
-                int r1 = prefs.getInt(f1.getName(), Integer.MAX_VALUE);
-                int r2 = prefs.getInt(f2.getName(), Integer.MAX_VALUE);
-                return Integer.compare(r1, r2);
-            });
+            for (Map.Entry<String, ?> entry : allRanks.entrySet()) {
+                String songName = entry.getKey();
+                int rank = (Integer) entry.getValue();
 
-            playlist = files;
+                File songFile = new File(songsFolder, songName);
+
+                // Only include if file exists and is an mp3
+                if (songFile.exists() && songName.toLowerCase().endsWith(".mp3")) {
+                    rankedFiles.add(new AbstractMap.SimpleEntry<>(songFile, rank));
+                } else {
+                    Log.w(TAG, "⚠️ Ranked song not found: " + songName);
+                }
+            }
+
+            if (rankedFiles.isEmpty()) {
+                Log.e(TAG, "❌ No valid ranked mp3 files found");
+                playlist = new File[0];
+                return;
+            }
+
+            // ⭐ Sort by rank (ascending: 1, 2, 3, ...)
+            rankedFiles.sort(Map.Entry.comparingByValue());
+
+            // ⭐ Convert to File array
+            playlist = new File[rankedFiles.size()];
+            for (int i = 0; i < rankedFiles.size(); i++) {
+                playlist[i] = rankedFiles.get(i).getKey();
+            }
+
+            Log.i(TAG, "🎵 Loaded " + playlist.length + " ranked songs in order");
+
         } catch (Exception e) {
             Log.e(TAG, "❌ Failed to load playlist: " + e.getMessage());
             playlist = new File[0];
