@@ -2,6 +2,8 @@
 
 Skipper is an Android app designed for total control over handling Spotify ads, VOIP-style audio sessions, and dynamic audio routing with Bluetooth support.
 It allows users to seamlessly mute ad streams, play their own audio tracks during VOIP sessions, and restore original audio playback after the session ends.Skipper requires the "Display over other apps" permission, notifications access, and must be exempted from battery restrictions in the device settings (varies by device model) to function properly. If you face any problems, contact me at shlokgumber@gmail.com
+
+For Download -> app/apk/[Skipper.apk]
 .
 
                                                            Features
