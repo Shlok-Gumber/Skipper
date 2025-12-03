@@ -38,6 +38,9 @@ public class SongAdapter extends RecyclerView.Adapter<SongAdapter.SongViewHolder
     public void onBindViewHolder(@NonNull SongViewHolder holder, int position) {
         String songName = songs.get(position);
 
+        // ✨ FIX 1: Remove listener before binding
+        holder.checkRank.setOnCheckedChangeListener(null);
+
         holder.textSong.setText(songName);
 
         if (rankMap.containsKey(songName)) {
@@ -48,20 +51,23 @@ public class SongAdapter extends RecyclerView.Adapter<SongAdapter.SongViewHolder
             holder.textRank.setText("—");
         }
 
+        // ✨ FIX 2: Add listener AFTER checkbox state is set
         holder.checkRank.setOnCheckedChangeListener((buttonView, isChecked) -> {
             if (isChecked) {
                 int nextRank = rankMap.size() + 1;
                 rankMap.put(songName, nextRank);
             } else {
-                // Remove and reassign ranks
                 rankMap.remove(songName);
                 fixRanks();
             }
 
             saveRanks();
-            notifyDataSetChanged();
+
+            // ✨ FIX 3: Update safely (AFTER layout)
+            buttonView.post(() -> notifyDataSetChanged());
         });
     }
+
 
     private void fixRanks() {
         List<Map.Entry<String, Integer>> list =
