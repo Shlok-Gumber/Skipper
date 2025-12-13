@@ -253,48 +253,61 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void callSpotifyDownloader(String songLink, String title) {
-        OkHttpClient downloaderClient = new OkHttpClient();
+        // Encode Spotify URL
+        String encodedSongUrl = Uri.encode(songLink);
 
-        String encodedUrl = Uri.encode(songLink);
+        String apiUrl =
+                "https://spotify-downloader9.p.rapidapi.com/downloadSong?songId="
+                        + encodedSongUrl;
 
         Request request = new Request.Builder()
-                .url("https://spotify-downloader12.p.rapidapi.com/convert?urls=" + encodedUrl)
-                .post(RequestBody.create(null, new byte[0]))
-                .addHeader("x-rapidapi-key", "374c9baa62msh97c20b999ba2b6ep103f23jsn7bb9fa7dda74")
-                .addHeader("x-rapidapi-host", "spotify-downloader12.p.rapidapi.com")
-                .addHeader("Content-Type", "application/json")
+                .url(apiUrl)
+                .get()
+                .addHeader("x-rapidapi-key", "d62ea6ab1fmsh3cd6b9ae297529dp16d30cjsn26418f31a19e")
+                .addHeader("x-rapidapi-host", "spotify-downloader9.p.rapidapi.com")
                 .build();
 
-        downloaderClient.newCall(request).enqueue(new Callback() {
+        client.newCall(request).enqueue(new Callback() {
+
             @Override
             public void onFailure(Call call, IOException e) {
-                Log.e("SpotifyDownloader", "Error: " + e.getMessage());
+                Log.e("SpotifyDownloader", "Request failed", e);
             }
 
             @Override
             public void onResponse(Call call, Response response) throws IOException {
+
                 String res = response.body().string();
-                if (response.isSuccessful()) {
-                    try {
-                        JSONObject json = new JSONObject(res);
-                        if (!json.getBoolean("error")) {
-                            String downloadUrl = json.getString("url");
 
-                            String songTitle = title;
+                if (!response.isSuccessful()) {
+                    Log.e("SpotifyDownloader", "API Error: " + response.code() + " | " + res);
+                    return;
+                }
 
-                            downloadFileInternal(downloadUrl, songTitle + ".mp3");
-                        } else {
-                            Log.e("SpotifyDownloader", "API returned error: " + res);
-                        }
-                    } catch (Exception e) {
-                        Log.e("SpotifyDownloader", "Parse error: " + e.getMessage() + " | Response: " + res);
+                try {
+                    JSONObject json = new JSONObject(res);
+
+                    if (!json.getBoolean("success")) {
+                        Log.e("SpotifyDownloader", "API returned failure: " + res);
+                        return;
                     }
-                } else {
-                    Log.e("SpotifyDownloader", "Request failed: " + response.code() + " | Body: " + res);
+
+                    JSONObject data = json.getJSONObject("data");
+
+                    String downloadUrl = data.getString("downloadLink");
+
+                    // Optional: safer filename
+                    String cleanTitle = title.replaceAll("[\\\\/:*?\"<>|]", "_");
+
+                    downloadFileInternal(downloadUrl, cleanTitle + ".mp3");
+
+                } catch (Exception e) {
+                    Log.e("SpotifyDownloader", "JSON parse error: " + res, e);
                 }
             }
         });
     }
+
 
     private void downloadFileInternal(String fileUrl, String fileName) {
         OkHttpClient client = new OkHttpClient();
