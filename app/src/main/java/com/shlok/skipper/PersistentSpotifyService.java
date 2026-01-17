@@ -8,6 +8,7 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.content.ComponentName;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.Handler;
@@ -108,6 +109,28 @@ public class PersistentSpotifyService extends Service {
         super.onDestroy();
         handler.removeCallbacks(checkRunnable);
         Log.w(TAG, "⚠️ PersistentSpotifyService destroyed — restarting...");
+    }
+
+    // Add this method to your PersistentSpotifyService class
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        super.onTaskRemoved(rootIntent);
+
+        // ✅ Check if app was actually removed from recents
+        SharedPreferences prefs = getSharedPreferences("app_state", MODE_PRIVATE);
+        boolean isAppRunning = prefs.getBoolean("is_app_running", false);
+
+        if (!isAppRunning) {
+            Log.i("PersistentSpotifyService", "🛑 App removed from recents - stopping all services");
+
+            // Stop all services
+            stopService(new Intent(this, VoipMediaService.class));
+            stopService(new Intent(this, OverlayService.class));
+
+            // Stop self
+            stopSelf();
+        }
     }
 
     @Override

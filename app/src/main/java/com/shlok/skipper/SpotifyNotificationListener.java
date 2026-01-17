@@ -3,6 +3,7 @@ package com.shlok.skipper;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -52,6 +53,15 @@ public class SpotifyNotificationListener extends NotificationListenerService {
 
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
+        // ✅ Check if app is still running
+        SharedPreferences prefs = getSharedPreferences("app_state", MODE_PRIVATE);
+        boolean isAppRunning = prefs.getBoolean("is_app_running", false);
+
+        if (!isAppRunning) {
+            Log.i(TAG, "🛑 App not running - ignoring notification");
+            return;
+        }
+
         if (!"com.spotify.music".equals(sbn.getPackageName())) return;
 
         Bundle extras = sbn.getNotification().extras;

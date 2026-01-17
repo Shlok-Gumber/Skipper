@@ -3,6 +3,7 @@ package com.shlok.skipper;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -13,10 +14,12 @@ import android.media.AudioManager;
 import android.media.MediaPlayer;
 import android.os.Build;
 import android.os.IBinder;
+import android.support.v4.media.session.MediaSessionCompat;
 import android.util.Log;
 import android.view.KeyEvent;
 
 import androidx.core.app.NotificationCompat;
+import androidx.media.session.MediaButtonReceiver;
 
 import java.io.File;
 import java.util.AbstractMap;
@@ -31,35 +34,46 @@ public class VoipMediaService extends Service {
 
     public static final String ACTION_REQUEST_FOCUS = "REQUEST_AUDIO_FOCUS";
     public static final String ACTION_RELEASE_FOCUS = "RELEASE_AUDIO_FOCUS";
+    public static final String ACTION_PLAY = "ACTION_PLAY";
+    public static final String ACTION_PAUSE = "ACTION_PAUSE";
 
     private MediaPlayer player;
     private AudioManager audioManager;
     private AudioFocusRequest audioFocusRequest;
     private boolean hasFocus = false;
+    private boolean isPaused = false;
 
-    private int previousMusicVolume = -1;      // ⭐ Always save MUSIC volume
-    private int previousVoiceVolume = -1;      // ⭐ Save VOICE_CALL volume for Bluetooth
-    private boolean isBluetoothConnected = false; // ⭐ Track Bluetooth state
+    private int previousMusicVolume = -1;
+    private int previousVoiceVolume = -1;
+    private boolean isBluetoothConnected = false;
 
     private File[] playlist = null;
     private static int currentSongIndex = 0;
+    private String currentSongName = "";
 
+    private MediaSessionCompat mediaSession; // ✅ For media-style notification
 
     @Override
     public void onCreate() {
         super.onCreate();
         Log.i(TAG, "Service created");
 
-        startForegroundWithNotification();
+        createNotificationChannel();
+        initializeMediaSession(); // ✅ Initialize media session
 
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
 
         if (audioManager != null) {
-            isBluetoothConnected = isBluetoothDeviceConnected(); // ⭐ Check on startup
+            isBluetoothConnected = isBluetoothDeviceConnected();
             routeAudioForVoip();
         }
     }
 
+    // ✅ Initialize MediaSession for media-style notification
+    private void initializeMediaSession() {
+        mediaSession = new MediaSessionCompat(this, "VoipMediaService");
+        mediaSession.setActive(true);
+    }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
@@ -73,7 +87,7 @@ public class VoipMediaService extends Service {
             String action = intent.getAction();
 
             if ("STOP".equals(action)) {
-                restoreVolume();   //⭐⭐ bring back original volume
+                restoreVolume();
                 releaseAudioFocus();
                 stopSelf();
                 return START_NOT_STICKY;
@@ -89,12 +103,40 @@ public class VoipMediaService extends Service {
                 restoreVolume();
                 return START_STICKY;
             }
+
+            if (ACTION_PLAY.equals(action)) {
+                handlePlay();
+                return START_STICKY;
+            }
+
+            if (ACTION_PAUSE.equals(action)) {
+                handlePause();
+                return START_STICKY;
+            }
         }
 
-        muteAudioStream(); // ⭐ Updated method name
+        muteAudioStream();
         setupAndPlayAudio();
 
         return START_STICKY;
+    }
+
+    private void handlePlay() {
+        if (player != null && !player.isPlaying() && isPaused) {
+            player.start();
+            isPaused = false;
+            updateNotification(true);
+            Log.i(TAG, "▶️ Resumed playback");
+        }
+    }
+
+    private void handlePause() {
+        if (player != null && player.isPlaying()) {
+            player.pause();
+            isPaused = true;
+            updateNotification(false);
+            Log.i(TAG, "⏸️ Paused playback");
+        }
     }
 
     private void requestAudioFocus() {
@@ -141,10 +183,8 @@ public class VoipMediaService extends Service {
         } catch (Exception ignored) {}
     }
 
-    // ⭐⭐ MUTE BOTH STREAMS - Save both volumes
     private void muteAudioStream() {
         try {
-            // Always save and mute MUSIC stream (Spotify uses this)
             int musicVolume = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC);
             if (previousMusicVolume == -1) {
                 previousMusicVolume = musicVolume;
@@ -152,7 +192,6 @@ public class VoipMediaService extends Service {
             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0);
             Log.i(TAG, "🔇 Muted MUSIC stream - previous: " + previousMusicVolume);
 
-            // If Bluetooth, also mute VOICE_CALL stream
             if (isBluetoothConnected) {
                 int voiceCallVolume = audioManager.getStreamVolume(AudioManager.STREAM_VOICE_CALL);
                 if (previousVoiceVolume == -1) {
@@ -166,29 +205,23 @@ public class VoipMediaService extends Service {
         }
     }
 
-    // ⭐⭐ RESTORE BOTH VOLUMES AND AUDIO ROUTING
     private void restoreVolume() {
         try {
-            // ⭐ FIRST: Stop Bluetooth SCO completely
             audioManager.stopBluetoothSco();
             audioManager.setBluetoothScoOn(false);
             Log.i(TAG, "🔵 Stopped Bluetooth SCO");
 
-            // ⭐ SECOND: Reset everything to normal
             audioManager.setSpeakerphoneOn(false);
             audioManager.setMode(AudioManager.MODE_NORMAL);
             Log.i(TAG, "🔄 Set audio mode to NORMAL, speakerphone OFF");
 
-            // ⭐ THIRD: Force re-check if Bluetooth A2DP is available
             boolean hasBluetoothA2dp = audioManager.isBluetoothA2dpOn();
             Log.i(TAG, "🔵 Bluetooth A2DP available: " + hasBluetoothA2dp);
 
-            // ⭐ FOURTH: Wait longer for audio routing to settle
             try {
                 Thread.sleep(200);
             } catch (InterruptedException ignored) {}
 
-            // ⭐ FIFTH: Restore MUSIC volume with SHOW_UI flag to force update
             if (previousMusicVolume != -1) {
                 audioManager.setStreamVolume(
                         AudioManager.STREAM_MUSIC,
@@ -199,14 +232,12 @@ public class VoipMediaService extends Service {
                 previousMusicVolume = -1;
             }
 
-            // Restore VOICE_CALL if needed
             if (previousVoiceVolume != -1) {
                 audioManager.setStreamVolume(AudioManager.STREAM_VOICE_CALL, previousVoiceVolume, 0);
                 Log.i(TAG, "🔊 Restored VOICE_CALL volume to " + previousVoiceVolume);
                 previousVoiceVolume = -1;
             }
 
-            // ⭐ SIXTH: Extra delay before resuming Spotify
             try {
                 Thread.sleep(100);
             } catch (InterruptedException ignored) {}
@@ -232,6 +263,7 @@ public class VoipMediaService extends Service {
             if(currentSongIndex >= playlist.length) currentSongIndex = 0;
 
             File songToPlay = playlist[currentSongIndex];
+            currentSongName = songToPlay.getName().replace(".mp3", "");
             Log.i(TAG, "🎵 Playing song: " + songToPlay.getName());
 
             if (player != null) {
@@ -247,7 +279,11 @@ public class VoipMediaService extends Service {
 
             player.setDataSource(songToPlay.getAbsolutePath());
 
-            player.setOnPreparedListener(MediaPlayer::start);
+            player.setOnPreparedListener(mp -> {
+                mp.start();
+                isPaused = false;
+                updateNotification(true);
+            });
 
             player.setOnCompletionListener(mp -> {
 
@@ -264,7 +300,6 @@ public class VoipMediaService extends Service {
                     return;
                 }
 
-                // Song did not finish → keep same index
                 currentSongIndex = (currentSongIndex + 1) % playlist.length;
                 Log.i(TAG, "🎵 Ad ended mid-song → KEEPING index: " +
                         currentSongIndex);
@@ -285,22 +320,53 @@ public class VoipMediaService extends Service {
         }
     }
 
-
-    private void startForegroundWithNotification() {
+    // ✅ Create HIGH importance notification channel
+    private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel channel = new NotificationChannel(
-                    CHANNEL_ID, "VOIP Media Service",
-                    NotificationManager.IMPORTANCE_LOW
+                    CHANNEL_ID,
+                    "VOIP Media Player",
+                    NotificationManager.IMPORTANCE_HIGH // ✅ HIGH importance for top placement
             );
+            channel.setDescription("Controls for VOIP music playback");
+            channel.setSound(null, null); // ✅ No sound
+            channel.setShowBadge(false);
 
             NotificationManager nm = getSystemService(NotificationManager.class);
             if (nm != null) nm.createNotificationChannel(channel);
         }
+    }
 
+    // ✅ Media-style notification with visible controls
+    private void updateNotification(boolean isPlaying) {
+        // Create play/pause intent
+        Intent playPauseIntent = new Intent(this, VoipMediaService.class);
+        playPauseIntent.setAction(isPlaying ? ACTION_PAUSE : ACTION_PLAY);
+
+        PendingIntent playPausePendingIntent = PendingIntent.getService(
+                this,
+                0,
+                playPauseIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+
+        // ✅ Build media-style notification
         Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setContentTitle("VOIP Session Active")
-                .setContentText("Playing custom VOIP stream")
+                .setContentTitle(currentSongName.isEmpty() ? "VOIP Music" : currentSongName)
+                .setContentText(isPlaying ? "Playing ad blocker music" : "Paused")
                 .setSmallIcon(android.R.drawable.ic_media_play)
+                .setStyle(new androidx.media.app.NotificationCompat.MediaStyle()
+                        .setMediaSession(mediaSession.getSessionToken())
+                        .setShowActionsInCompactView(0)) // ✅ Show play/pause in collapsed view
+                .addAction(
+                        isPlaying ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
+                        isPlaying ? "Pause" : "Play",
+                        playPausePendingIntent
+                )
+                .setOngoing(true) // ✅ Can't be swiped away
+                .setPriority(NotificationCompat.PRIORITY_HIGH) // ✅ High priority
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC) // ✅ Show on lock screen
+                .setOnlyAlertOnce(true) // ✅ Don't make sound/vibration on updates
                 .build();
 
         startForeground(1, notification);
@@ -326,12 +392,17 @@ public class VoipMediaService extends Service {
     public void onDestroy() {
         super.onDestroy();
 
-        restoreVolume();   //⭐⭐ restore even if killed
+        restoreVolume();
         releaseAudioFocus();
 
         if (player != null) {
             if (player.isPlaying()) player.stop();
             player.release();
+        }
+
+        // ✅ Release media session
+        if (mediaSession != null) {
+            mediaSession.release();
         }
     }
 
@@ -347,7 +418,6 @@ public class VoipMediaService extends Service {
                 songsFolder.mkdirs();
             }
 
-            // ⭐ Read ranks from SharedPreferences
             SharedPreferences prefs = getSharedPreferences("song_ranks", MODE_PRIVATE);
             Map<String, ?> allRanks = prefs.getAll();
 
@@ -357,7 +427,6 @@ public class VoipMediaService extends Service {
                 return;
             }
 
-            // ⭐ Create list of ranked song files that actually exist
             List<Map.Entry<File, Integer>> rankedFiles = new ArrayList<>();
 
             for (Map.Entry<String, ?> entry : allRanks.entrySet()) {
@@ -366,7 +435,6 @@ public class VoipMediaService extends Service {
 
                 File songFile = new File(songsFolder, songName);
 
-                // Only include if file exists and is an mp3
                 if (songFile.exists() && songName.toLowerCase().endsWith(".mp3")) {
                     rankedFiles.add(new AbstractMap.SimpleEntry<>(songFile, rank));
                 } else {
@@ -380,10 +448,8 @@ public class VoipMediaService extends Service {
                 return;
             }
 
-            // ⭐ Sort by rank (ascending: 1, 2, 3, ...)
             rankedFiles.sort(Map.Entry.comparingByValue());
 
-            // ⭐ Convert to File array
             playlist = new File[rankedFiles.size()];
             for (int i = 0; i < rankedFiles.size(); i++) {
                 playlist[i] = rankedFiles.get(i).getKey();
@@ -400,8 +466,6 @@ public class VoipMediaService extends Service {
     private boolean isBluetoothDeviceConnected() {
         if (audioManager == null) return false;
 
-        // ⭐ Check if any Bluetooth audio device is connected
-        // Don't check SCO here - that's only for voice calls
         boolean a2dpConnected = audioManager.isBluetoothA2dpOn();
 
         Log.i(TAG, "🔵 Bluetooth A2DP connected: " + a2dpConnected);
@@ -410,7 +474,6 @@ public class VoipMediaService extends Service {
     }
 
     private void routeAudioForVoip() {
-        // ⭐ Re-check Bluetooth state each time we route
         isBluetoothConnected = isBluetoothDeviceConnected();
 
         if (isBluetoothConnected) {
@@ -432,6 +495,5 @@ public class VoipMediaService extends Service {
             audioManager.setMode(AudioManager.MODE_IN_COMMUNICATION);
         }
     }
-
 
 }

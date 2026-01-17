@@ -58,10 +58,20 @@ public class MainActivity extends AppCompatActivity {
     private OkHttpClient client = new OkHttpClient();
     private String accessToken = null;
 
+    private SongAdapter adapter;
+    private List<String> allSongs;
+    private Map<String, Integer> rankMap;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_main);
+
+        // ✅ Mark app as running in SharedPreferences
+        getSharedPreferences("app_state", MODE_PRIVATE)
+                .edit()
+                .putBoolean("is_app_running", true)
+                .apply();
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             if (!Settings.canDrawOverlays(this)) {
@@ -75,7 +85,7 @@ public class MainActivity extends AppCompatActivity {
             startService(new Intent(this, OverlayService.class));
         }
 
-        buttonEnable = findViewById(R.id.buttonEnable); // ✅ ensure it's initialized
+        buttonEnable = findViewById(R.id.buttonEnable);
 
         requestBatteryExemption();
         requestNotificationPermission();
@@ -95,16 +105,15 @@ public class MainActivity extends AppCompatActivity {
         RecyclerView recycler = findViewById(R.id.recyclerSongs);
         recycler.setLayoutManager(new LinearLayoutManager(this));
 
-        List<String> allSongs = loadSongs();
+        allSongs = loadSongs();
 
         SharedPreferences prefs = getSharedPreferences("song_ranks", MODE_PRIVATE);
-        Map<String, Integer> rankMap = new HashMap<>();
+        rankMap = new HashMap<>();
 
         for (String key : prefs.getAll().keySet()) {
             rankMap.put(key, prefs.getInt(key, 0));
         }
 
-// Sort songs so selected ones come first (rank order)
         Collections.sort(allSongs, (a, b) -> {
             boolean aSel = rankMap.containsKey(a);
             boolean bSel = rankMap.containsKey(b);
@@ -116,9 +125,8 @@ public class MainActivity extends AppCompatActivity {
             return a.compareTo(b);
         });
 
-        SongAdapter adapter = new SongAdapter(this, allSongs, rankMap);
+        adapter = new SongAdapter(this, allSongs, rankMap);
         recycler.setAdapter(adapter);
-
 
         buttonSearch.setOnClickListener(v -> {
             String query = editTextSong.getText().toString().trim();
@@ -234,7 +242,6 @@ public class MainActivity extends AppCompatActivity {
                                     .getJSONObject(0)
                                     .getString("name");
 
-
                             Log.d("SpotifyLink", "Song found: " + link);
 
                             callSpotifyDownloader(link, title);
@@ -253,7 +260,6 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void callSpotifyDownloader(String songLink, String title) {
-        // Encode Spotify URL
         String encodedSongUrl = Uri.encode(songLink);
 
         String apiUrl =
@@ -296,7 +302,6 @@ public class MainActivity extends AppCompatActivity {
 
                     String downloadUrl = data.getString("downloadLink");
 
-                    // Optional: safer filename
                     String cleanTitle = title.replaceAll("[\\\\/:*?\"<>|]", "_");
 
                     downloadFileInternal(downloadUrl, cleanTitle + ".mp3");
@@ -307,7 +312,6 @@ public class MainActivity extends AppCompatActivity {
             }
         });
     }
-
 
     private void downloadFileInternal(String fileUrl, String fileName) {
         OkHttpClient client = new OkHttpClient();
@@ -345,11 +349,16 @@ public class MainActivity extends AppCompatActivity {
                     }
                     out.flush();
 
-                    runOnUiThread(() ->
-                            Toast.makeText(MainActivity.this,
-                                    "Saved: " + songFile.getAbsolutePath(),
-                                    Toast.LENGTH_LONG).show()
-                    );
+                    runOnUiThread(() -> {
+                        Toast.makeText(MainActivity.this,
+                                "Saved: " + songFile.getAbsolutePath(),
+                                Toast.LENGTH_LONG).show();
+
+                        if (!allSongs.contains(fileName)) {
+                            allSongs.add(fileName);
+                            adapter.notifyItemInserted(allSongs.size() - 1);
+                        }
+                    });
 
                     Log.d("SpotifyDownloader", "Downloaded to " + songFile.getAbsolutePath());
                 } catch (Exception e) {
@@ -375,11 +384,11 @@ public class MainActivity extends AppCompatActivity {
 
             if (playlist == null || playlist.length == 0) {
                 Log.e("MainActivity", "❌ No mp3 files found inside /files/songs/");
-                return songs; // return empty list (NOT NULL)
+                return songs;
             }
 
             for (File f : playlist) {
-                songs.add(f.getName());  // ✅ safe now
+                songs.add(f.getName());
             }
 
             Log.i("MainActivity", "🎵 Loaded " + songs.size() + " songs");
@@ -395,14 +404,20 @@ public class MainActivity extends AppCompatActivity {
     protected void onDestroy() {
         super.onDestroy();
 
-        // Stop the service when app is closed
-        stopService(new Intent(this, PersistentSpotifyService.class));
+        // ✅ Only stop services if the app task is actually being removed
+        // onDestroy can be called for config changes too
+        if (isFinishing()) {
+            // ✅ Mark app as not running
+            getSharedPreferences("app_state", MODE_PRIVATE)
+                    .edit()
+                    .putBoolean("is_app_running", false)
+                    .apply();
 
-        // Also stop overlay if it's running
-        stopService(new Intent(this, OverlayService.class));
+            stopService(new Intent(this, PersistentSpotifyService.class));
+            stopService(new Intent(this, OverlayService.class));
 
-        Log.i("MainActivity", "🛑 Services stopped");
+            Log.i("MainActivity", "🛑 Services stopped - app finishing");
+        }
     }
 
 }
-
